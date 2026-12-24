@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import os
 import queue
@@ -26,6 +27,18 @@ from .rules import extract_number_candidates
 
 APP_TITLE = "案卷扫描整理"
 APP_VERSION = "0.1.0"
+
+
+def _release_tk_variables(widget: tk.Misc) -> None:
+    """在 Tcl 解释器还活着时释放界面变量，避免解释器退出时晚于根窗口析构。"""
+    for name, value in list(vars(widget).items()):
+        if isinstance(value, tk.Variable):
+            setattr(widget, name, None)
+        elif isinstance(value, dict):
+            for key, item in list(value.items()):
+                if isinstance(item, tk.Variable):
+                    value[key] = None
+    gc.collect()
 
 COLORS = {
     "bg": "#F3F0E8",
@@ -117,11 +130,13 @@ class CaseScanApp(tk.Tk):
         self.report: dict[str, Any] | None = None
         self.item_by_iid: dict[str, dict[str, Any]] = {}
         self._busy = False
+        self._closing = False
+        self._pump_after: str | None = None
         self._build_style()
         self._build_ui()
         self._manual_item: dict[str, Any] | None = None
         self.protocol("WM_DELETE_WINDOW", self._on_close)
-        self.after(80, self._pump_events)
+        self._pump_after = self.after(80, self._pump_events)
         if root:
             self.path_var.set(str(Path(root).resolve()))
         elif self.settings.get("last_root"):
@@ -682,6 +697,9 @@ class CaseScanApp(tk.Tk):
             self.stop_btn.config(state="disabled")
 
     def _pump_events(self) -> None:
+        self._pump_after = None
+        if self._closing:
+            return
         try:
             while True:
                 kind, payload = self.events.get_nowait()
@@ -711,8 +729,20 @@ class CaseScanApp(tk.Tk):
                     messagebox.showerror(APP_TITLE, f"处理过程中出现意外：\n{message}\n\n已完成的部分会保留；再次点「开始检查」会从本地状态继续或跳过已整理文件。", parent=self)
         except queue.Empty:
             pass
-        if self.winfo_exists():
-            self.after(80, self._pump_events)
+        if not self._closing and self.winfo_exists():
+            self._pump_after = self.after(80, self._pump_events)
+
+    def destroy(self) -> None:
+        """停止界面自己的定时回调，避免关窗后 Tk 再执行已销毁窗口的命令。"""
+        self._closing = True
+        pending, self._pump_after = self._pump_after, None
+        if pending:
+            try:
+                self.after_cancel(pending)
+            except tk.TclError:
+                pass
+        _release_tk_variables(self)
+        super().destroy()
 
     def _write_error_log(self, detail: str) -> None:
         if not self.scan_root:
@@ -984,6 +1014,10 @@ class ManualReviewDialog(tk.Toplevel):
             return
         self.destroy()
         self.app._manual_resolved(self.item, canonical, list(self.corrections))
+
+    def destroy(self) -> None:
+        _release_tk_variables(self)
+        super().destroy()
 
     def _cancel(self) -> None:
         try:
