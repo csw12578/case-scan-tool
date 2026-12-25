@@ -320,6 +320,24 @@ def _direction_confidence(top: dict[str, Any], second: dict[str, Any]) -> tuple[
     return confident, round(margin, 2)
 
 
+def _choose_unified_target(auto_pages: list[dict[str, Any]]) -> int | None:
+    """选整份案卷的统一目标角（绝对 /Rotate）。
+
+    本分支约定：一份案卷所有页的扫描方向一致。以单页可靠文字页的绝对目标角
+    投票，先比页数、再比得分总和；照片/签字/低文字页与单页读出相反方向的页
+    一律跟随这个统一角。没有任何可靠文字页时返回 None，仍交人工。
+    """
+    if not auto_pages:
+        return None
+    tally: dict[int, list[float]] = {}
+    for page in auto_pages:
+        target = int(page["target_rotate"])
+        item = tally.setdefault(target, [0.0, 0.0])
+        item[0] += float(page.get("top_score") or 0.0)
+        item[1] += 1.0
+    return max(tally, key=lambda angle: (tally[angle][1], tally[angle][0], -angle))
+
+
 def evaluate_page(ocr_page: dict[str, Any], raw_rotate: int, stats: dict[str, Any]) -> dict[str, Any]:
     raw_rotate = int(raw_rotate) % 360
     scores: dict[int, dict[str, Any]] = {}
@@ -379,6 +397,7 @@ def evaluate_page(ocr_page: dict[str, Any], raw_rotate: int, stats: dict[str, An
                 "page_type": ptype,
                 "page_flags": flags,
                 "_text": chosen,
+                "_texts": {a: normalized_ocr(texts[a]) for a in ANGLES},
             }
         )
     else:
@@ -413,8 +432,6 @@ def analyze_ocr(
     total = len(pages)
     blank_pages = [p for p in pages if p["kind"] == "blank"]
     nonblank = [p for p in pages if p["kind"] != "blank"]
-    auto_pages = [p for p in pages if p["direction_status"] == "auto"]
-    unknown = [p for p in nonblank if p["direction_status"] == "unknown"]
     details: dict[str, Any] = {}
 
     if len(blank_pages) == total:
@@ -429,48 +446,57 @@ def analyze_ocr(
             "details": {"blank_pages": total, "page_count": total},
         }
 
-    if unknown:
-        targets = sorted({p["target_rotate"] for p in auto_pages})
-        inferable = [p for p in unknown if p["kind"] == "photo_like" or p["top_chars"] <= 12]
-        if (
-            targets
-            and len(targets) == 1
-            and len(inferable) == len(unknown)
-            and len(auto_pages) >= 1
-        ):
-            dominant = targets[0]
-            for page in unknown:
-                correction = (dominant - page["raw_rotate"]) % 360
-                page.update(
-                    {
-                        "direction_status": "inferred",
-                        "correction": correction,
-                        "target_rotate": dominant,
-                        "target_angle_upright": dominant,
-                        "page_type": "photo",
-                        "page_flags": {},
-                        "_inference": "同批可靠文字页方向一致，仅用于低文字/照片页",
-                    }
-                )
-                page["_text"] = page.get("_texts", {}).get(correction, "")
-        else:
-            unresolved = []
-            for page in unknown:
-                page["_resolved_upright_text"] = page.get("_texts", {}).get(page["top_angle"], "")
-                unresolved.append(page["page_no"])
-            conflict = len({p["target_rotate"] for p in auto_pages}) > 1
-            return {
-                "classification": "needs_review",
-                "reason_code": "direction_conflict" if conflict else "direction_uncertain",
-                "message": (
-                    "有页面方向无法可靠确认，且同批可靠页方向不一致，请人工选择方向"
-                    if conflict
-                    else "有页面方向无法可靠确认，请人工选择方向"
-                ),
-                "pages": pages,
-                "target_rotations": [p.get("target_rotate") for p in pages],
-                "details": {"unresolved_pages": unresolved, "page_count": total},
+    # 全卷统一方向：一份案卷所有页的扫描方向一致。先从单页可靠(auto)页里选
+    # 页数最多的目标角作整卷统一角（同票再比得分总和）；照片/签字/低文字页与
+    # 单页读出相反方向的页都跟随。没有任何可靠文字页时才交人工。
+    auto_pages = [p for p in nonblank if p["direction_status"] == "auto"]
+    unified_target = _choose_unified_target(auto_pages)
+    if unified_target is None:
+        unresolved = [p["page_no"] for p in nonblank]
+        for page in nonblank:
+            page["_resolved_upright_text"] = page.get("_texts", {}).get(page["top_angle"], "")
+        return {
+            "classification": "needs_review",
+            "reason_code": "direction_uncertain",
+            "message": "整份没有可靠文字页可确认统一方向，请人工选择方向",
+            "pages": pages,
+            "target_rotations": [p.get("target_rotate") for p in pages],
+            "details": {"unresolved_pages": unresolved, "page_count": total},
+        }
+
+    unified_pages: list[int] = []
+    overridden_pages: list[int] = []
+    for page in nonblank:
+        correction = (unified_target - int(page["raw_rotate"])) % 360
+        if page["direction_status"] == "auto" and int(page["target_rotate"]) == unified_target:
+            continue
+        texts = page.get("_texts") or {}
+        chosen = str(texts.get(correction, ""))
+        ptype, flags = _page_type_from_text(chosen)
+        if ptype == "other" and page.get("kind") in ("photo_like", "unclear_text"):
+            ptype = "photo"
+        page.update(
+            {
+                "direction_status": "unified",
+                "correction": correction,
+                "target_rotate": unified_target,
+                "target_angle_upright": unified_target,
+                "page_type": ptype,
+                "page_flags": flags,
+                "_text": chosen,
             }
+        )
+        if int(page.get("top_angle") or 0) != correction:
+            # 统一角上的证据取代单页原最佳角，供可靠性与成品复读阈值使用。
+            page["_own_top_angle"] = page.get("top_angle")
+            page["_own_top_score"] = page.get("top_score")
+            evidence = orientation_score(chosen) if chosen else {"score": 0.0, "cjk": 0, "chars": 0}
+            page["top_angle"] = correction
+            page["top_score"] = evidence["score"]
+            page["top_cjk"] = evidence["cjk"]
+            page["top_chars"] = evidence["chars"]
+        overridden_pages.append(int(page["page_no"]))
+        unified_pages.append(int(page["page_no"]))
 
     # 到这里全部非空白页已有确定方向；去掉仅内部使用的 OCR 文本再输出。
     blank_keep = [p["page_no"] for p in pages if p["kind"] == "blank"]
@@ -483,7 +509,15 @@ def analyze_ocr(
         for k in ("investigation", "notice", "decision", "service", "closing", "catalog")
     }
     details["blank_kept_pages"] = blank_keep
-    details["inferred_direction_pages"] = [p["page_no"] for p in pages if p["direction_status"] == "inferred"]
+    details["inferred_direction_pages"] = unified_pages
+    details["unified_direction"] = {
+        "target_rotate": unified_target,
+        "source_pages": [
+            p["page_no"] for p in auto_pages if int(p.get("target_rotate")) == unified_target
+        ],
+        "applied_pages": unified_pages,
+        "overridden_pages": overridden_pages,
+    }
 
     has_decision = bool(details["stage_pages"]["decision"])
     has_notice = bool(details["stage_pages"]["notice"])
@@ -492,7 +526,7 @@ def analyze_ocr(
     has_investigation = bool(details["stage_pages"]["investigation"])
     has_catalog = bool(details["stage_pages"]["catalog"])
     reliable_all = all(
-        p["direction_status"] in ("auto", "inferred")
+        p["direction_status"] in ("auto", "inferred", "unified")
         and float(p["top_score"]) >= 18.0
         and int(p["top_cjk"]) >= 8
         for p in nonblank

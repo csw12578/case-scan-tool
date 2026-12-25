@@ -9,6 +9,12 @@ if not exist "%PY%" (
   exit /b 1
 )
 set "PYTHONIOENCODING=utf-8"
+echo [Self-test] Running rule unit tests (unified direction)...
+"%PY%" "tests\test_rules.py"
+if errorlevel 1 (
+  echo [Self-test] FAILED.
+  exit /b 1
+)
 echo [Self-test] Running synthetic scan, manual review, restore and purge in a real window...
 "%PY%" "tests\smoke_ui.py"
 if errorlevel 1 (

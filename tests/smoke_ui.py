@@ -40,6 +40,10 @@ def shot(app: ui.CaseScanApp, target, name: str) -> None:
 
 
 def select(app: ui.CaseScanApp, predicate) -> dict:
+    # 测试机长时间运行 OCR 时系统可能把测试窗口最小化，先恢复再断言按钮可见。
+    if app.state() == "iconic":
+        app.deiconify()
+        app.update()
     for iid, item in app.item_by_iid.items():
         if predicate(item):
             app.tree.selection_set(iid)

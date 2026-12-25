@@ -73,6 +73,7 @@ PAGE_TYPE_LABELS = {
 DIRECTION_LABELS = {
     "auto": "已自动确认",
     "inferred": "同批方向推定",
+    "unified": "全卷统一方向",
     "blank": "空白保留",
     "unknown": "方向待确认",
     "manual": "已由人工确认",
@@ -422,7 +423,7 @@ class CaseScanApp(tk.Tk):
         message = item.get("message") or item.get("reason_label") or ""
         if status == "completed":
             self.detail_msg_var.set(f"{message}\n新文件名：{target}")
-            self.page_note_var.set("每页均已复核：文书页独立复读方向与标题，照片/低文字页只做同批方向推定和无损结构校验。")
+            self.page_note_var.set("每页均已复核：按全卷统一方向调正，文书页独立复读方向与标题，照片/低文字页只做无损结构校验。")
             self.copy_btn.config(state="normal")
         elif status == "skipped_known":
             self.detail_msg_var.set("这份文件此前已整理并通过校验，本次没有重复处理，也不会重复改名。")
@@ -451,7 +452,7 @@ class CaseScanApp(tk.Tk):
             self.detail_msg_var.set(message or "这一份尚不能自动确认，原件和文件名都没有改动。")
             tips = {
                 "insufficient_corroboration": "为什么停在这里：目前只有决定书正文能证明这个文号。改名需要至少三处互相一致，避免把识别错的文号写进文件名。",
-                "direction_uncertain": "为什么停在这里：这张页面没有足够清晰的文字供系统判断朝向，且同批中没有可借用的统一方向。请人工确认，原件没有转动。",
+                "direction_uncertain": "为什么停在这里：整份文件里没有足够清晰的文字页可确认统一方向。请人工确认，原件没有转动。",
                 "direction_conflict": "为什么停在这里：同一份文件里的清晰文字页朝向不一致，不能简单整份一起转。原件没有改动。",
                 "pdf_unreadable": "请确认文件没有损坏、加密或正在被其他程序占用。无法读取的文件不会被删除或改动。",
                 "ocr_failed": "本机系统 OCR 没有成功完成。可以重试；文件不会被删除或改动。",
