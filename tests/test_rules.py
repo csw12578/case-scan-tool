@@ -41,7 +41,7 @@ def test_unified_overrides_outlier() -> None:
     raw = [270] * 5
     result = analyze_ocr(make_ocr(tables), raw, stats(5))
     assert result["classification"] == "ready", result["reason_code"]
-    assert result["target_name"] == f"{NUM}.pdf", result["target_name"]
+    assert result["target_name"] == "津河北卫公罚[2026]0001号.pdf", result["target_name"]
     assert result["target_rotations"] == [90] * 5, result["target_rotations"]
     unified = result["details"]["unified_direction"]
     assert unified["target_rotate"] == 90, unified
@@ -73,10 +73,27 @@ def test_no_reliable_page_still_review() -> None:
     assert result["reason_code"] == "direction_uncertain", result["reason_code"]
 
 
+def test_decision_only_number_no_corroboration_needed() -> None:
+    """只认决定书页上的文号：其它页写别的编号不拦，没有三处互证也直接命名。"""
+    other_number = "津河北卫公罚〔2025〕8888号"
+    pages_text = [
+        f"卷内目录 文号：{other_number}",
+        f"行政处罚决定书 {NUM} 当事人：示例公共场所 本机关依法开展检查并调查取证，经查明，违法事实清楚，证据确凿。",
+        f"行政处罚告知书 文号：津河北卫公罚告〔2026〕9001号 当事人：示例公共场所 本机关依法告知拟作出的行政处罚内容。",
+    ]
+    tables = [{180: t} for t in pages_text]
+    raw = [270, 270, 270]
+    result = analyze_ocr(make_ocr(tables), raw, stats(3))
+    assert result["classification"] == "ready", result["reason_code"]
+    assert result["target_name"] == "津河北卫公罚[2026]0001号.pdf", result["target_name"]
+    assert result["details"]["number_sources"] == ["决定书 p2"], result["details"]
+
+
 def main() -> None:
     test_unified_overrides_outlier()
     test_unified_across_mixed_initial_rotations()
     test_no_reliable_page_still_review()
+    test_decision_only_number_no_corroboration_needed()
     print("RULE_TESTS_OK")
 
 

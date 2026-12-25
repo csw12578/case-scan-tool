@@ -122,6 +122,11 @@ def normalized_ocr(text: str) -> str:
     return _fullwidth_to_ascii(compact_text(text))
 
 
+def filename_number(number: str) -> str:
+    """文件名用的文号：年份括号统一成半角方括号，如 津河北卫公罚[2026]0001号。"""
+    return str(number).replace("〔", "[").replace("〕", "]")
+
+
 def cjk_count(text: str) -> int:
     return len(_CJK_RE.findall(text or ""))
 
@@ -596,59 +601,18 @@ def analyze_ocr(
             "details": {**details, "candidate_number": target},
         }
 
-    support: list[dict[str, Any]] = []
-    conflicts: list[str] = []
-    sources = sorted(
+    # 本分支规则：只看正文“行政处罚决定书”页上的文号，上面是什么就填什么；
+    # 不再要求目录/送达/结案等其它页面互证，也不因它们出现别的编号而拦下。
+    details["number_sources"] = sorted(
         {s for c in number_found.values() for s in c.get("sources", [])}
     )
-    for page in pages:
-        if page.get("page_type") not in ("service", "closing", "catalog"):
-            continue
-        nums = {c["number"] for c in extract_number_candidates(page.get("_text", ""))}
-        role = page["page_type"]
-        if target in nums:
-            support.append({"page_no": page["page_no"], "role": role})
-            sources.append(f"{role} p{page['page_no']}")
-        elif nums:
-            conflicts.append(f"{role} p{page['page_no']}")
-    details["support_pages"] = support
-    details["corroboration_count"] = 1 + len(support)
-    details["number_sources"] = sources
-    if conflicts:
-        return {
-            "classification": "needs_review",
-            "reason_code": "corroboration_conflict",
-            "message": "目录/送达/结案上的文号与决定书不一致，请人工核对后再改名",
-            "pages": pages,
-            "target_rotations": [p["target_rotate"] for p in pages],
-            "details": {**details, "conflict_pages": conflicts},
-        }
-    if len(support) < 2:
-        return {
-            "classification": "needs_review",
-            "reason_code": "insufficient_corroboration",
-            "message": "正文文号尚未取得至少三处独立互证，请人工核对目录/送达/结案材料",
-            "pages": pages,
-            "target_rotations": [p["target_rotate"] for p in pages],
-            "details": details,
-        }
-    # 完整件的中间空白页保留；若只有空白页导致材料异常，交人工。
-    if len(nonblank) < 2:
-        return {
-            "classification": "needs_review",
-            "reason_code": "insufficient_material",
-            "message": "除空白页外材料过少，无法完成独立互证，请人工复核",
-            "pages": pages,
-            "target_rotations": [p["target_rotate"] for p in pages],
-            "details": details,
-        }
     return {
         "classification": "ready",
         "reason_code": "complete_confident",
-        "message": "正文文号取得三处独立互证，方向已确认",
+        "message": "已按决定书正文文号确认方向与文件名",
         "pages": pages,
         "target_rotations": [p["target_rotate"] for p in pages],
-        "target_name": f"{target}.pdf",
+        "target_name": f"{filename_number(target)}.pdf",
         "number": candidate,
         "details": details,
     }

@@ -451,7 +451,9 @@ class CaseScanApp(tk.Tk):
         else:
             self.detail_msg_var.set(message or "这一份尚不能自动确认，原件和文件名都没有改动。")
             tips = {
-                "insufficient_corroboration": "为什么停在这里：目前只有决定书正文能证明这个文号。改名需要至少三处互相一致，避免把识别错的文号写进文件名。",
+                "no_decision_number": "为什么停在这里：找到了决定书页，但没能从正文读出明确文号，请人工核对。原件没有改动。",
+                "multiple_decision_numbers": "为什么停在这里：决定书页上读到了不止一个不同文号，程序不替你挑，请人工核对。",
+                "number_ocr_ambiguous": "为什么停在这里：决定书文号里有容易混淆的字符或括号不全，请对照高清页确认。",
                 "direction_uncertain": "为什么停在这里：整份文件里没有足够清晰的文字页可确认统一方向。请人工确认，原件没有转动。",
                 "direction_conflict": "为什么停在这里：同一份文件里的清晰文字页朝向不一致，不能简单整份一起转。原件没有改动。",
                 "pdf_unreadable": "请确认文件没有损坏、加密或正在被其他程序占用。无法读取的文件不会被删除或改动。",

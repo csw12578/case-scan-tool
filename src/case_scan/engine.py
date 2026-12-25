@@ -13,7 +13,15 @@ from .imaging import ImagingError, page_stats
 from .ocr import BRIDGE_VERSION, OcrError, ocr_cache_path, previews_dir, verify_rendered
 from .ocr import analyze_pdf
 from .pdfops import PdfOperationError, inspect_pdf, write_rotated_pdf
-from .rules import analyze_ocr, extract_number_candidates, normalized_ocr, orientation_score, public_pages, title_evidence
+from .rules import (
+    analyze_ocr,
+    extract_number_candidates,
+    filename_number,
+    normalized_ocr,
+    orientation_score,
+    public_pages,
+    title_evidence,
+)
 from .store import Store
 from .util import atomic_write_json, now_text, remove_tree_quiet, safe_relative, sha256_file
 
@@ -447,7 +455,7 @@ class ScanEngine:
                 if not ev["flags"].get("decision"):
                     raise _StagedVerifyError("成品决定书页未能复读出正文标题")
                 saw_decision = True
-                if any(c["number"] == target_number for c in extract_number_candidates(norm)):
+                if any(filename_number(c["number"]) == target_number for c in extract_number_candidates(norm)):
                     saw_number = True
             elif plan.get("page_type") in ("notice", "service", "closing", "catalog", "investigation"):
                 if not ev["flags"].get(plan["page_type"]):
@@ -784,7 +792,7 @@ class ScanEngine:
         if chosen.get("ambiguous"):
             raise EngineError("文号里含字母 O 或括号不完整，无法确定准确字符。请核对原文，填写规范的全角括号和数字。")
         canonical = str(chosen["number"])
-        target_name = canonical + ".pdf"
+        target_name = filename_number(canonical) + ".pdf"
         if not self._validate_target_name(target_name):
             raise EngineError("生成的文号文件名无效")
 

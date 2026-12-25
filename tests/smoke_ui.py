@@ -74,32 +74,15 @@ def main() -> None:
     assert not app._busy
     counts = {k: v.get() for k, v in app.count_vars.items()}
     print("AFTER_SCAN", counts, "warnings", len(warnings))
-    assert counts == {"total": "9", "completed": "4", "needs_review": "3", "quarantined": "2"}, counts
+    assert counts == {"total": "9", "completed": "5", "needs_review": "2", "quarantined": "2"}, counts
     shot(app, app, "01_main.png")
 
-    low = select(app, lambda x: x.get("reason_code") == "insufficient_corroboration")
-    assert app.manual_btn.winfo_ismapped(), "manual button hidden"
-    app.manual_btn.invoke()
-    pump(app)
-    dialog = next(w for w in app.winfo_children() if isinstance(w, ui.ManualReviewDialog))
-    assert dialog._photo is not None
-    print("LOW_DIALOG", dialog.preview_status_var.get(), "pages", len(dialog.pages), "corrections", dialog.corrections)
-    shot(app, dialog, "02_dialog_number.png")
-    dialog.number_var.set("津河北卫公罚〔2026〕0098号")
-    dialog.right_btn.invoke()
-    pump(app)
-    print("AFTER_TURN", dialog.corrections, dialog.preview_status_var.get())
-    dialog.reset_btn.invoke()
-    pump(app)
-    assert dialog.corrections == dialog.suggested
-    # 二次校验“取消/确认”框对假数据返回 True；继续走真实确认路径。
-    dialog.confirm_btn.invoke()
-    pump(app, until_idle=True, limit=180)
-    assert not warnings, warnings
-    current = app.item_by_iid[app.tree.selection()[0]]
-    print("LOW_RESULT", current["status"], current.get("target_name"))
-    assert current["status"] == "completed" and "0098" in current["target_name"], current
-    shot(app, app, "03_manual_done.png")
+    # 只认决定书页文号：只有决定书+告知书、没有别的互证材料，也直接命名完成。
+    low = select(app, lambda x: x.get("original_name") == "low_corroboration.pdf")
+    print("LOW_RESULT", low["status"], low.get("target_name"))
+    assert low["status"] == "completed" and "0098" in low.get("target_name", ""), low
+    assert low.get("target_name") == "津河北卫公罚[2026]0098号.pdf", low.get("target_name")
+    shot(app, app, "02_auto_done.png")
 
     blank = select(app, lambda x: x.get("reason_code") == "whole_blank" and x.get("status") == "quarantined")
     original_name = blank["original_name"]
